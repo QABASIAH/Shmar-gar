@@ -1,6 +1,6 @@
 name: Build ShmarGar APK
 
-"on":
+on:
   workflow_dispatch:
   push:
     branches:
@@ -23,11 +23,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Install Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          which sdkmanager
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
+          sdkmanager --sdk_root="$ANDROID_HOME" --install "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -58,6 +59,7 @@ jobs:
                   gradlePluginPortal()
               }
           }
+
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories {
@@ -65,6 +67,7 @@ jobs:
                   mavenCentral()
               }
           }
+
           rootProject.name = "ShmarGar"
           include ':app'
           EOF
@@ -136,8 +139,6 @@ jobs:
 
           public class MainActivity extends Activity {
 
-              WebView webView;
-
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
@@ -155,7 +156,7 @@ jobs:
                               new WebViewAssetLoader.AssetsPathHandler(this))
                           .build();
 
-                  webView = new WebView(this);
+                  WebView webView = new WebView(this);
 
                   webView.getSettings().setJavaScriptEnabled(true);
                   webView.getSettings().setDomStorageEnabled(true);
