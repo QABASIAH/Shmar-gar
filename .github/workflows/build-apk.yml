@@ -1,6 +1,6 @@
 name: Build ShmarGar APK
 
-"on":
+on:
   workflow_dispatch:
   push:
     branches:
@@ -33,16 +33,106 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Install icon tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-cairosvg python3-pil
+
       - name: Prepare project
         run: |
           mkdir -p app/src/main/assets
           mkdir -p app/src/main/java/com/rq/shmargar
+          mkdir -p app/src/main/res/mipmap-mdpi
+          mkdir -p app/src/main/res/mipmap-hdpi
+          mkdir -p app/src/main/res/mipmap-xhdpi
+          mkdir -p app/src/main/res/mipmap-xxhdpi
+          mkdir -p app/src/main/res/mipmap-xxxhdpi
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/drawable-nodpi
 
           cp index.html app/src/main/assets/
           cp app.js app/src/main/assets/
           cp style.css app/src/main/assets/
           cp logo.svg app/src/main/assets/
           cp sw.js app/src/main/assets/ || true
+
+          cat > /tmp/make_icon.py <<'PY'
+          import cairosvg
+          from PIL import Image
+          import os
+
+          base = "app/src/main/res"
+          os.makedirs(base, exist_ok=True)
+
+          logo = cairosvg.svg2png(
+              url="logo.svg",
+              output_width=380
+          )
+
+          with open("/tmp/logo.png", "wb") as f:
+              f.write(logo)
+
+          original = Image.open("/tmp/logo.png").convert("RGBA")
+          original.thumbnail((300, 300), Image.Resampling.LANCZOS)
+
+          foreground = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
+          x = (432 - original.width) // 2
+          y = (432 - original.height) // 2
+          foreground.alpha_composite(original, (x, y))
+
+          foreground.save(
+              base + "/drawable-nodpi/ic_launcher_foreground.png"
+          )
+
+          background = (18, 45, 58)
+
+          icon = Image.new("RGBA", (512, 512), background)
+          logo_full = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+          logo_full.alpha_composite(
+              original,
+              ((512-original.width)//2, (512-original.height)//2)
+          )
+          icon.alpha_composite(logo_full)
+
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192
+          }
+
+          for folder, size in sizes.items():
+              path = os.path.join(base, folder)
+              os.makedirs(path, exist_ok=True)
+              resized = icon.resize(
+                  (size, size), Image.Resampling.LANCZOS
+              )
+              resized.save(path + "/ic_launcher.png")
+              resized.save(path + "/ic_launcher_round.png")
+
+          print("Launcher icons created successfully")
+          PY
+
+          python3 /tmp/make_icon.py
+
+          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'EOF'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <solid android:color="#122D3A"/>
+          </shape>
+          EOF
+
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background"/>
+              <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+          </adaptive-icon>
+          EOF
+
+          cp app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml \
+             app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
 
           cat > gradle.properties <<'EOF'
           android.useAndroidX=true
@@ -89,8 +179,8 @@ jobs:
                   applicationId 'com.rq.shmargar'
                   minSdk 23
                   targetSdk 28
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '1.1'
               }
           }
 
@@ -106,7 +196,10 @@ jobs:
 
               <application
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:label="شمارشگر RQ">
+                  android:label="شمارشگر RQ"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:usesCleartextTraffic="false">
 
                   <activity
                       android:name=".MainActivity"
@@ -132,39 +225,78 @@ jobs:
           import android.webkit.WebView;
           import android.webkit.WebChromeClient;
           import android.webkit.PermissionRequest;
+          import android.net.Uri;
+          import android.view.ViewGroup;
+          import android.widget.FrameLayout;
+          import android.webkit.WebSettings;
+
           import androidx.webkit.WebViewAssetLoader;
           import androidx.webkit.WebViewClientCompat;
 
           public class MainActivity extends Activity {
+
+              private WebView webView;
+              private static final int MIC_REQUEST = 10;
 
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
 
                   if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                      != PackageManager.PERMISSION_GRANTED) {
+                      == PackageManager.PERMISSION_GRANTED) {
+                      initializeApp();
+                  } else {
                       requestPermissions(
-                          new String[]{Manifest.permission.RECORD_AUDIO}, 10);
+                          new String[]{Manifest.permission.RECORD_AUDIO},
+                          MIC_REQUEST
+                      );
                   }
+              }
+
+              @Override
+              public void onRequestPermissionsResult(
+                  int requestCode,
+                  String[] permissions,
+                  int[] grantResults
+              ) {
+                  super.onRequestPermissionsResult(
+                      requestCode, permissions, grantResults
+                  );
+
+                  if (requestCode == MIC_REQUEST) {
+                      if (grantResults.length > 0 &&
+                          grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                          initializeApp();
+                      } else {
+                          initializeApp();
+                      }
+                  }
+              }
+
+              private void initializeApp() {
 
                   WebViewAssetLoader loader =
                       new WebViewAssetLoader.Builder()
                           .addPathHandler(
                               "/assets/",
-                              new WebViewAssetLoader.AssetsPathHandler(this))
+                              new WebViewAssetLoader.AssetsPathHandler(this)
+                          )
                           .build();
 
-                  WebView webView = new WebView(this);
+                  webView = new WebView(this);
 
-                  webView.getSettings().setJavaScriptEnabled(true);
-                  webView.getSettings().setDomStorageEnabled(true);
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
 
                   webView.setWebViewClient(new WebViewClientCompat() {
                       @Override
                       public android.webkit.WebResourceResponse
                       shouldInterceptRequest(
                           WebView view,
-                          android.webkit.WebResourceRequest request) {
+                          android.webkit.WebResourceRequest request
+                      ) {
                           return loader.shouldInterceptRequest(request.getUrl());
                       }
                   });
@@ -172,11 +304,36 @@ jobs:
                   webView.setWebChromeClient(new WebChromeClient() {
                       @Override
                       public void onPermissionRequest(PermissionRequest request) {
+
                           runOnUiThread(() -> {
-                              if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                                  == PackageManager.PERMISSION_GRANTED) {
+
+                              Uri origin = request.getOrigin();
+
+                              boolean trusted =
+                                  origin != null &&
+                                  "https".equals(origin.getScheme()) &&
+                                  "appassets.androidplatform.net".equals(
+                                      origin.getHost()
+                                  );
+
+                              boolean audioOnly = true;
+
+                              for (String resource : request.getResources()) {
+                                  if (!PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                                      .equals(resource)) {
+                                      audioOnly = false;
+                                  }
+                              }
+
+                              if (trusted && audioOnly &&
+                                  checkSelfPermission(
+                                      Manifest.permission.RECORD_AUDIO
+                                  ) == PackageManager.PERMISSION_GRANTED) {
+
                                   request.grant(new String[]{
-                                      PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                                      PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                                  });
+
                               } else {
                                   request.deny();
                               }
@@ -187,7 +344,26 @@ jobs:
                   setContentView(webView);
 
                   webView.loadUrl(
-                      "https://appassets.androidplatform.net/assets/index.html");
+                      "https://appassets.androidplatform.net/assets/index.html"
+                  );
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (webView != null) {
+                      webView.destroy();
+                      webView = null;
+                  }
+                  super.onDestroy();
               }
           }
           EOF
