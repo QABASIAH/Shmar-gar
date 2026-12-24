@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -38,7 +38,7 @@ jobs:
       - name: Install icon generator
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-pil
+          sudo apt-get install -y python3-pil fonts-dejavu-core
 
       - name: Prepare Android project
         run: |
@@ -221,4 +221,101 @@ jobs:
 
                   WebSettings settings = webView.getSettings();
                   settings.setJavaScriptEnabled(true);
-                  settings.setDom
+                  settings.setDomStorageEnabled(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+
+                  WebViewAssetLoader assetLoader =
+                      new WebViewAssetLoader.Builder()
+                          .addPathHandler(
+                              "/assets/",
+                              new WebViewAssetLoader.AssetsPathHandler(this)
+                          )
+                          .build();
+
+                  webView.setWebViewClient(new WebViewClientCompat() {
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(
+                              WebView view,
+                              WebResourceRequest request) {
+                          return assetLoader.shouldInterceptRequest(request.getUrl());
+                      }
+                  });
+
+                  webView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onPermissionRequest(PermissionRequest request) {
+                          runOnUiThread(() -> {
+                              boolean trusted =
+                                  "https".equals(request.getOrigin().getScheme()) &&
+                                  "appassets.androidplatform.net".equals(
+                                      request.getOrigin().getHost()
+                                  );
+
+                              boolean audioRequested = false;
+
+                              for (String resource : request.getResources()) {
+                                  if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                                      audioRequested = true;
+                                  }
+                              }
+
+                              boolean micGranted =
+                                  checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                                  == PackageManager.PERMISSION_GRANTED;
+
+                              if (trusted && audioRequested && micGranted) {
+                                  request.grant(new String[]{
+                                      PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                                  });
+                              } else {
+                                  request.deny();
+                              }
+                          });
+                      }
+                  });
+
+                  webView.loadUrl(
+                      "https://appassets.androidplatform.net/assets/index.html"
+                  );
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Find APK
+        run: |
+          echo "Searching for generated APK..."
+
+          find app/build/outputs -type f -name "*.apk" -print
+
+          APK_PATH=$(find app/build/outputs -type f -name "*.apk" | head -n 1)
+
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: APK was not generated."
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$APK_PATH" dist/RQ-Counter.apk
+
+          echo "APK successfully copied:"
+          ls -lh dist/RQ-Counter.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RQ-Counter-APK
+          path: dist/RQ-Counter.apk
+          if-no-files-found: error
+          retention-days: 30
