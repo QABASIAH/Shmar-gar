@@ -23,33 +23,23 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Android
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+
       - name: Install Android SDK
-        shell: bash
         run: |
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT=$ANDROID_HOME
-
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "SDKMANAGER NOT FOUND"
-            exit 1
-          fi
-
-          yes | "$SDKMANAGER" --licenses || true
-
-          "$SDKMANAGER" --install \
+          sdkmanager --install \
             "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "platform-tools"
+            "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Prepare Android Project
-        shell: bash
+      - name: Prepare Project
         run: |
           mkdir -p app/src/main/assets
           mkdir -p app/src/main/java/com/rq/shmargar
@@ -59,9 +49,17 @@ jobs:
           cp style.css app/src/main/assets/
           cp logo.svg app/src/main/assets/
 
-          [ ! -f manifest.json ] || cp manifest.json app/src/main/assets/
-          [ ! -f sw.js ] || cp sw.js app/src/main/assets/
-          [ ! -d icons ] || cp -r icons app/src/main/assets/
+          if [ -f manifest.json ]; then
+            cp manifest.json app/src/main/assets/
+          fi
+
+          if [ -f sw.js ]; then
+            cp sw.js app/src/main/assets/
+          fi
+
+          if [ -d icons ]; then
+            cp -r icons app/src/main/assets/
+          fi
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -120,8 +118,7 @@ jobs:
 
               <application
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:label="شمارشگر RQ"
-                  android:usesCleartextTraffic="false">
+                  android:label="شمارشگر RQ">
 
                   <activity
                       android:name=".MainActivity"
@@ -166,8 +163,7 @@ jobs:
                       new WebViewAssetLoader.Builder()
                           .addPathHandler(
                               "/assets/",
-                              new WebViewAssetLoader.AssetsPathHandler(this)
-                          )
+                              new WebViewAssetLoader.AssetsPathHandler(this))
                           .build();
 
                   webView = new WebView(this);
@@ -179,37 +175,24 @@ jobs:
                   webView.setWebViewClient(new WebViewClientCompat() {
                       @Override
                       public WebResourceResponse shouldInterceptRequest(
-                          WebView view,
-                          WebResourceRequest request
-                      ) {
+                          WebView view, WebResourceRequest request) {
                           return loader.shouldInterceptRequest(request.getUrl());
                       }
                   });
 
                   webView.setWebChromeClient(new WebChromeClient() {
-
                       @Override
                       public void onPermissionRequest(PermissionRequest request) {
-
                           runOnUiThread(() -> {
-
                               if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                                   == PackageManager.PERMISSION_GRANTED) {
-
                                   request.grant(new String[]{
-                                      PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                                  });
-
+                                      PermissionRequest.RESOURCE_AUDIO_CAPTURE});
                               } else {
-
                                   pendingRequest = request;
-
                                   requestPermissions(
-                                      new String[]{
-                                          Manifest.permission.RECORD_AUDIO
-                                      },
-                                      100
-                                  );
+                                      new String[]{Manifest.permission.RECORD_AUDIO},
+                                      100);
                               }
                           });
                       }
@@ -218,43 +201,23 @@ jobs:
                   setContentView(webView);
 
                   webView.loadUrl(
-                      "https://appassets.androidplatform.net/assets/index.html"
-                  );
+                      "https://appassets.androidplatform.net/assets/index.html");
               }
 
               @Override
               public void onRequestPermissionsResult(
-                  int requestCode,
-                  String[] permissions,
-                  int[] grantResults
-              ) {
-                  super.onRequestPermissionsResult(
-                      requestCode, permissions, grantResults
-                  );
+                  int requestCode, String[] permissions, int[] results) {
+                  super.onRequestPermissionsResult(requestCode, permissions, results);
 
                   if (requestCode == 100 && pendingRequest != null) {
-
-                      if (grantResults.length > 0 &&
-                          grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-
+                      if (results.length > 0 &&
+                          results[0] == PackageManager.PERMISSION_GRANTED) {
                           pendingRequest.grant(new String[]{
-                              PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                          });
-
+                              PermissionRequest.RESOURCE_AUDIO_CAPTURE});
                       } else {
                           pendingRequest.deny();
                       }
-
                       pendingRequest = null;
-                  }
-              }
-
-              @Override
-              public void onBackPressed() {
-                  if (webView.canGoBack()) {
-                      webView.goBack();
-                  } else {
-                      super.onBackPressed();
                   }
               }
           }
