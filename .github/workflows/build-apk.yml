@@ -23,18 +23,33 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        shell: bash
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
 
-      - name: Install SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "SDKMANAGER NOT FOUND"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "platform-tools"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Prepare project
+      - name: Prepare Android Project
+        shell: bash
         run: |
           mkdir -p app/src/main/assets
           mkdir -p app/src/main/java/com/rq/shmargar
@@ -43,7 +58,10 @@ jobs:
           cp app.js app/src/main/assets/
           cp style.css app/src/main/assets/
           cp logo.svg app/src/main/assets/
-          cp sw.js app/src/main/assets/ || true
+
+          [ ! -f manifest.json ] || cp manifest.json app/src/main/assets/
+          [ ! -f sw.js ] || cp sw.js app/src/main/assets/
+          [ ! -d icons ] || cp -r icons app/src/main/assets/
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -53,6 +71,7 @@ jobs:
                   gradlePluginPortal()
               }
           }
+
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories {
@@ -60,6 +79,7 @@ jobs:
                   mavenCentral()
               }
           }
+
           rootProject.name = "ShmarGar"
           include ':app'
           EOF
@@ -74,9 +94,11 @@ jobs:
           plugins {
               id 'com.android.application'
           }
+
           android {
               namespace 'com.rq.shmargar'
               compileSdk 35
+
               defaultConfig {
                   applicationId 'com.rq.shmargar'
                   minSdk 23
@@ -85,6 +107,7 @@ jobs:
                   versionName '1.0'
               }
           }
+
           dependencies {
               implementation 'androidx.webkit:webkit:1.12.1'
           }
@@ -92,17 +115,23 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
               <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+
               <application
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:label="شمارشگر RQ">
+                  android:label="شمارشگر RQ"
+                  android:usesCleartextTraffic="false">
+
                   <activity
                       android:name=".MainActivity"
                       android:exported="true">
+
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
+
                   </activity>
               </application>
           </manifest>
@@ -118,68 +147,126 @@ jobs:
           import android.webkit.WebView;
           import android.webkit.WebChromeClient;
           import android.webkit.PermissionRequest;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+
           import androidx.webkit.WebViewAssetLoader;
           import androidx.webkit.WebViewClientCompat;
 
           public class MainActivity extends Activity {
-              WebView webView;
+
+              private WebView webView;
+              private PermissionRequest pendingRequest;
 
               @Override
-              public void onCreate(Bundle savedInstanceState) {
+              protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
-
-                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                      != PackageManager.PERMISSION_GRANTED) {
-                      requestPermissions(
-                          new String[]{Manifest.permission.RECORD_AUDIO}, 10);
-                  }
 
                   WebViewAssetLoader loader =
                       new WebViewAssetLoader.Builder()
-                          .addPathHandler("/assets/",
-                              new WebViewAssetLoader.AssetsPathHandler(this))
+                          .addPathHandler(
+                              "/assets/",
+                              new WebViewAssetLoader.AssetsPathHandler(this)
+                          )
                           .build();
 
                   webView = new WebView(this);
+
                   webView.getSettings().setJavaScriptEnabled(true);
                   webView.getSettings().setDomStorageEnabled(true);
+                  webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
 
                   webView.setWebViewClient(new WebViewClientCompat() {
                       @Override
-                      public android.webkit.WebResourceResponse
-                      shouldInterceptRequest(WebView view,
-                          android.webkit.WebResourceRequest request) {
+                      public WebResourceResponse shouldInterceptRequest(
+                          WebView view,
+                          WebResourceRequest request
+                      ) {
                           return loader.shouldInterceptRequest(request.getUrl());
                       }
                   });
 
                   webView.setWebChromeClient(new WebChromeClient() {
+
                       @Override
                       public void onPermissionRequest(PermissionRequest request) {
+
                           runOnUiThread(() -> {
+
                               if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                                   == PackageManager.PERMISSION_GRANTED) {
+
                                   request.grant(new String[]{
-                                      PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                                      PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                                  });
+
                               } else {
-                                  request.deny();
+
+                                  pendingRequest = request;
+
+                                  requestPermissions(
+                                      new String[]{
+                                          Manifest.permission.RECORD_AUDIO
+                                      },
+                                      100
+                                  );
                               }
                           });
                       }
                   });
 
                   setContentView(webView);
+
                   webView.loadUrl(
-                      "https://appassets.androidplatform.net/assets/index.html");
+                      "https://appassets.androidplatform.net/assets/index.html"
+                  );
+              }
+
+              @Override
+              public void onRequestPermissionsResult(
+                  int requestCode,
+                  String[] permissions,
+                  int[] grantResults
+              ) {
+                  super.onRequestPermissionsResult(
+                      requestCode, permissions, grantResults
+                  );
+
+                  if (requestCode == 100 && pendingRequest != null) {
+
+                      if (grantResults.length > 0 &&
+                          grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+
+                          pendingRequest.grant(new String[]{
+                              PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                          });
+
+                      } else {
+                          pendingRequest.deny();
+                      }
+
+                      pendingRequest = null;
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
               }
           }
           EOF
 
       - name: Build APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ShmarGar-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
