@@ -18,17 +18,13 @@
   let rafId = 0;
   let running = false;
   let samples = null;
-
   let previousRms = 0;
   let noiseFloor = 0.006;
   let lastHitAt = 0;
   let peakArmed = true;
   let calibrationUntil = 0;
 
-  const MIN_HIT_GAP = 65;
-
-  const fa = n =>
-    String(n).replace(/\d/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+  const fa = n => String(n).replace(/\d/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
 
   const showCount = () => {
     countEl.textContent = fa(count);
@@ -40,8 +36,7 @@
   }
 
   function sensitivityFactor() {
-    const value = Number(sensitivityEl.value);
-    return 5.2 - (value - 1) * 0.42;
+    return 5.2 - (Number(sensitivityEl.value) - 1) * 0.42;
   }
 
   function stopTracks() {
@@ -54,28 +49,25 @@
   async function start() {
     errorEl.textContent = "";
 
-    if (!navigator.mediaDevices?.getUserMedia) {
-      errorEl.textContent =
-        "مرورگر از میکروفون پشتیبانی نمی‌کند؛ سایت باید با HTTPS باز شود.";
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      errorEl.textContent = "دسترسی میکروفون در این محیط پشتیبانی نمی‌شود.";
       return;
     }
 
     if (running) return;
 
     try {
+      // درخواست ساده میکروفون برای سازگاری بیشتر با Android WebView
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false
-        }
+        audio: true,
+        video: false
       });
 
       const AudioContextClass =
         window.AudioContext || window.webkitAudioContext;
 
       if (!AudioContextClass) {
-        throw new Error("پردازش صدا پشتیبانی نمی‌شود.");
+        throw new Error("AudioContext پشتیبانی نمی‌شود");
       }
 
       audioContext = new AudioContextClass();
@@ -85,8 +77,7 @@
       }
 
       analyser = audioContext.createAnalyser();
-
-      analyser.fftSize = 1024;
+      analyser.fftSize = 2048;
       analyser.smoothingTimeConstant = 0;
 
       samples = new Float32Array(analyser.fftSize);
@@ -95,18 +86,16 @@
       source.connect(analyser);
 
       running = true;
-
       previousRms = 0;
       noiseFloor = 0.006;
       lastHitAt = 0;
       peakArmed = true;
-
-      calibrationUntil = performance.now() + 700;
+      calibrationUntil = performance.now() + 900;
 
       startBtn.disabled = true;
       stopBtn.disabled = false;
 
-      setStatus("میکروفون فعال است؛ در حال تنظیم صدا…", true);
+      setStatus("میکروفون فعال است؛ در حال تنظیم صدای محیط…", true);
 
       detectLoop();
 
@@ -120,15 +109,19 @@
       }
 
       audioContext = null;
+      analyser = null;
+      source = null;
+      samples = null;
+      running = false;
 
-      const msg =
-        err && err.name === "NotAllowedError"
-          ? "اجازه دسترسی به میکروفون داده نشد."
-          : err && err.name === "NotFoundError"
-            ? "میکروفونی پیدا نشد."
-            : (err && err.message) || "فعال‌سازی میکروفون ناموفق بود.";
+      const name = err && err.name ? err.name : "UnknownError";
+      const message = err && err.message ? err.message : "خطای نامشخص";
 
-      errorEl.textContent = msg;
+      errorEl.textContent = "خطای میکروفون: " + name + " - " + message;
+
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+
       setStatus("میکروفون غیرفعال است", false);
     }
   }
@@ -155,35 +148,28 @@
     const rms = Math.sqrt(sum / samples.length);
     const now = performance.now();
 
-    // تنظیم تدریجی سطح صدای پس‌زمینه
     if (
       now > calibrationUntil &&
-      rms < Math.max(noiseFloor * 2.5, 0.06)
+      rms < Math.max(noiseFloor * 2.2, 0.035)
     ) {
-      noiseFloor =
-        noiseFloor * 0.98 + rms * 0.02;
-
-      noiseFloor = Math.max(
-        0.0015,
-        Math.min(noiseFloor, 0.06)
-      );
+      noiseFloor = noiseFloor * 0.985 + rms * 0.015;
+      noiseFloor = Math.max(0.0015, Math.min(noiseFloor, 0.06));
     }
 
     const threshold = Math.max(
-      0.009,
+      0.012,
       noiseFloor * sensitivityFactor()
     );
 
     const rise = rms - previousRms;
 
-    // تشخیص ضربه
     const hit =
       now > calibrationUntil &&
       rms > threshold &&
-      rise > Math.max(0.003, threshold * 0.15) &&
-      peak > threshold * 1.35 &&
+      rise > Math.max(0.006, threshold * 0.22) &&
+      peak > threshold * 1.45 &&
       peakArmed &&
-      now - lastHitAt >= MIN_HIT_GAP;
+      (now - lastHitAt) > 190;
 
     if (hit) {
       count++;
@@ -195,16 +181,9 @@
       setStatus("ضربه تشخیص داده شد", true);
     }
 
-    // آماده‌سازی برای ضربه بعدی
-    const rearmLevel = Math.max(
-      noiseFloor * 1.5,
-      0.008
-    );
-
     if (
       !peakArmed &&
-      rms < rearmLevel &&
-      now - lastHitAt >= 45
+      rms < Math.max(noiseFloor * 1.55, 0.009)
     ) {
       peakArmed = true;
       setStatus("آماده تشخیص ضربه", true);
@@ -244,7 +223,6 @@
   }
 
   startBtn.addEventListener("click", start);
-
   stopBtn.addEventListener("click", stop);
 
   resetBtn.addEventListener("click", () => {
@@ -274,8 +252,7 @@
 
   if (
     "serviceWorker" in navigator &&
-    (location.protocol === "https:" ||
-      location.hostname === "localhost")
+    (location.protocol === "https:" || location.hostname === "localhost")
   ) {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("./sw.js").catch(() => {});
