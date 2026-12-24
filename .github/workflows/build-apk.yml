@@ -1,340 +1,299 @@
-name: Build ShmarGar APK
+name: Build RQ Counter APK
 
 on:
-workflow_dispatch:
-push:
-branches:
-- main
+  workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
-contents: read
+  contents: read
 
 jobs:
-build:
-runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-latest
 
-steps:
-  - name: Checkout
-    uses: actions/checkout@v4
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-  - name: Setup Java
-    uses: actions/setup-java@v4
-    with:
-      distribution: temurin
-      java-version: '17'
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-  - name: Setup Android SDK
-    uses: android-actions/setup-android@v4
-    with:
-      packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
 
-  - name: Setup Gradle
-    uses: gradle/actions/setup-gradle@v4
-    with:
-      gradle-version: '8.9'
+      - name: Install Android packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-  - name: Install icon tools
-    run: |
-      sudo apt-get update
-      sudo apt-get install -y python3-pil
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
-  - name: Prepare project
-    run: |
-      mkdir -p app/src/main/assets
-      mkdir -p app/src/main/java/com/rq/shmargar
-      mkdir -p app/src/main/res/mipmap-mdpi
-      mkdir -p app/src/main/res/mipmap-hdpi
-      mkdir -p app/src/main/res/mipmap-xhdpi
-      mkdir -p app/src/main/res/mipmap-xxhdpi
-      mkdir -p app/src/main/res/mipmap-xxxhdpi
-      mkdir -p app/src/main/res/mipmap-anydpi-v26
+      - name: Install icon generator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pil
 
-      cp index.html app/src/main/assets/
-      cp app.js app/src/main/assets/
-      cp style.css app/src/main/assets/
+      - name: Prepare Android project
+        run: |
+          mkdir -p app/src/main/assets
+          mkdir -p app/src/main/java/com/rq/shmargar
+          mkdir -p app/src/main/res/mipmap-mdpi
+          mkdir -p app/src/main/res/mipmap-hdpi
+          mkdir -p app/src/main/res/mipmap-xhdpi
+          mkdir -p app/src/main/res/mipmap-xxhdpi
+          mkdir -p app/src/main/res/mipmap-xxxhdpi
 
-      if [ -f sw.js ]; then
-        cp sw.js app/src/main/assets/
-      fi
+          cp index.html app.js style.css logo.svg sw.js app/src/main/assets/
 
-      cat > /tmp/make_icon.py <<'PY'
-      from PIL import Image, ImageDraw, ImageFont
+          cat > make_icon.py <<'PY'
+          from PIL import Image, ImageDraw, ImageFont
+          import os
 
-      sizes = {
-          "mipmap-mdpi": 48,
-          "mipmap-hdpi": 72,
-          "mipmap-xhdpi": 96,
-          "mipmap-xxhdpi": 144,
-          "mipmap-xxxhdpi": 192
-      }
-
-      font_paths = [
-          "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-          "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"
-      ]
-
-      font_path = next((p for p in font_paths if __import__("os").path.exists(p)), None)
-
-      for folder, size in sizes.items():
-          image = Image.new("RGB", (size, size), (0, 0, 0))
-          draw = ImageDraw.Draw(image)
-
-          font = ImageFont.truetype(font_path, int(size * 0.39))
-          text = "RQ"
-          box = draw.textbbox((0, 0), text, font=font)
-          width = box[2] - box[0]
-          height = box[3] - box[1]
-
-          x = (size - width) / 2 - box[0]
-          y = (size - height) / 2 - box[1]
-
-          draw.text((x, y), text, fill=(255, 255, 255), font=font)
-          image.save(f"app/src/main/res/{folder}/ic_launcher.png")
-
-      image = Image.new("RGB", (512, 512), (0, 0, 0))
-      draw = ImageDraw.Draw(image)
-      font = ImageFont.truetype(font_path, 200)
-      box = draw.textbbox((0, 0), "RQ", font=font)
-      x = (512 - (box[2] - box[0])) / 2 - box[0]
-      y = (512 - (box[3] - box[1])) / 2 - box[1]
-      draw.text((x, y), "RQ", fill="white", font=font)
-      image.save("app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png")
-      PY
-
-      python3 /tmp/make_icon.py
-
-      cat > gradle.properties <<'EOF'
-      android.useAndroidX=true
-      android.enableJetifier=true
-      org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-      EOF
-
-      cat > settings.gradle <<'EOF'
-      pluginManagement {
-          repositories {
-              google()
-              mavenCentral()
-              gradlePluginPortal()
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192
           }
-      }
 
-      dependencyResolutionManagement {
-          repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-          repositories {
-              google()
-              mavenCentral()
-          }
-      }
+          font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
-      rootProject.name = "ShmarGar"
-      include(":app")
-      EOF
+          for folder, size in sizes.items():
+              img = Image.new("RGB", (size, size), (0, 0, 0))
+              draw = ImageDraw.Draw(img)
+              font = ImageFont.truetype(font_path, int(size * 0.39))
+              text = "RQ"
+              box = draw.textbbox((0, 0), text, font=font)
+              x = (size - (box[2] - box[0])) / 2 - box[0]
+              y = (size - (box[3] - box[1])) / 2 - box[1]
+              draw.text((x, y), text, fill=(255, 255, 255), font=font)
+              img.save(f"app/src/main/res/{folder}/ic_launcher.png")
+          PY
 
-      cat > build.gradle <<'EOF'
-      plugins {
-          id 'com.android.application' version '8.7.3' apply false
-      }
-      EOF
+          python3 make_icon.py
 
-      cat > app/build.gradle <<'EOF'
-      plugins {
-          id 'com.android.application'
-      }
-
-      android {
-          namespace 'com.rq.shmargar'
-          compileSdk 35
-
-          defaultConfig {
-              applicationId 'com.rq.shmargar'
-              minSdk 23
-              targetSdk 28
-              versionCode 3
-              versionName '1.2'
-          }
-      }
-
-      dependencies {
-          implementation 'androidx.webkit:webkit:1.12.1'
-      }
-      EOF
-
-      cat > app/src/main/AndroidManifest.xml <<'EOF'
-      <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-          <uses-permission android:name="android.permission.RECORD_AUDIO" />
-          <uses-feature android:name="android.hardware.microphone" android:required="false" />
-
-          <application
-              android:theme="@android:style/Theme.Material.Light.NoActionBar"
-              android:label="RQ Counter"
-              android:icon="@mipmap/ic_launcher"
-              android:roundIcon="@mipmap/ic_launcher_round"
-              android:usesCleartextTraffic="false"
-              android:hardwareAccelerated="true">
-
-              <activity
-                  android:name=".MainActivity"
-                  android:exported="true"
-                  android:screenOrientation="portrait">
-
-                  <intent-filter>
-                      <action android:name="android.intent.action.MAIN" />
-                      <category android:name="android.intent.category.LAUNCHER" />
-                  </intent-filter>
-              </activity>
-          </application>
-      </manifest>
-      EOF
-
-      cat > app/src/main/java/com/rq/shmargar/MainActivity.java <<'EOF'
-      package com.rq.shmargar;
-
-      import android.Manifest;
-      import android.app.Activity;
-      import android.content.pm.PackageManager;
-      import android.net.Uri;
-      import android.os.Bundle;
-      import android.webkit.PermissionRequest;
-      import android.webkit.WebChromeClient;
-      import android.webkit.WebSettings;
-      import android.webkit.WebView;
-      import androidx.core.app.ActivityCompat;
-      import androidx.core.content.ContextCompat;
-      import androidx.webkit.WebViewAssetLoader;
-      import androidx.webkit.WebViewClientCompat;
-
-      public class MainActivity extends Activity {
-
-          private static final int MIC_PERMISSION = 1001;
-          private WebView webView;
-          private PermissionRequest pendingRequest;
-
-          @Override
-          protected void onCreate(Bundle savedInstanceState) {
-              super.onCreate(savedInstanceState);
-
-              if (ContextCompat.checkSelfPermission(this,
-                      Manifest.permission.RECORD_AUDIO)
-                      == PackageManager.PERMISSION_GRANTED) {
-                  initializeApp();
-              } else {
-                  ActivityCompat.requestPermissions(
-                      this,
-                      new String[]{Manifest.permission.RECORD_AUDIO},
-                      MIC_PERMISSION
-                  );
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
               }
           }
 
-          @Override
-          public void onRequestPermissionsResult(
-                  int requestCode, String[] permissions, int[] results) {
-              super.onRequestPermissionsResult(requestCode, permissions, results);
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
 
-              if (requestCode == MIC_PERMISSION) {
-                  if (results.length > 0 &&
-                          results[0] == PackageManager.PERMISSION_GRANTED) {
-                      initializeApp();
+          rootProject.name = "RQCounter"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.rq.shmargar'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.rq.shmargar'
+                  minSdk 23
+                  targetSdk 28
+                  versionCode 3
+                  versionName '1.2'
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.webkit:webkit:1.12.1'
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.INTERNET" />
+
+              <application
+                  android:allowBackup="false"
+                  android:label="RQ Counter"
+                  android:icon="@mipmap/ic_launcher"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:usesCleartextTraffic="false">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/rq/shmargar/MainActivity.java <<'EOF'
+          package com.rq.shmargar;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.webkit.PermissionRequest;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+
+          import androidx.webkit.WebViewAssetLoader;
+          import androidx.webkit.WebViewClientCompat;
+
+          public class MainActivity extends Activity {
+
+              private WebView webView;
+              private static final int MIC_PERMISSION_CODE = 100;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                          != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(
+                          new String[]{Manifest.permission.RECORD_AUDIO},
+                          MIC_PERMISSION_CODE
+                      );
                   } else {
                       initializeApp();
                   }
               }
-          }
 
-          private void initializeApp() {
-              if (webView != null) return;
+              @Override
+              public void onRequestPermissionsResult(
+                      int requestCode,
+                      String[] permissions,
+                      int[] grantResults) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
 
-              WebViewAssetLoader loader =
-                  new WebViewAssetLoader.Builder()
-                      .addPathHandler("/assets/",
-                          new WebViewAssetLoader.AssetsPathHandler(this))
-                      .build();
-
-              webView = new WebView(this);
-
-              WebSettings settings = webView.getSettings();
-              settings.setJavaScriptEnabled(true);
-              settings.setDomStorageEnabled(true);
-              settings.setMediaPlaybackRequiresUserGesture(false);
-
-              webView.setWebViewClient(new WebViewClientCompat() {
-                  @Override
-                  public android.webkit.WebResourceResponse shouldInterceptRequest(
-                          WebView view,
-                          android.webkit.WebResourceRequest request) {
-                      return loader.shouldInterceptRequest(request.getUrl());
+                  if (requestCode == MIC_PERMISSION_CODE) {
+                      initializeApp();
                   }
-              });
+              }
 
-              webView.setWebChromeClient(new WebChromeClient() {
-                  @Override
-                  public void onPermissionRequest(PermissionRequest request) {
-                      runOnUiThread(() -> {
-                          Uri origin = request.getOrigin();
+              private void initializeApp() {
+                  if (webView != null) return;
 
-                          boolean trusted = origin != null
-                              && "https".equals(origin.getScheme())
-                              && "appassets.androidplatform.net".equals(origin.getHost());
+                  webView = new WebView(this);
+                  setContentView(webView);
 
-                          boolean audioOnly = true;
-                          for (String resource : request.getResources()) {
-                              if (!PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
-                                  audioOnly = false;
-                                  break;
-                              }
-                          }
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
 
-                          if (trusted && audioOnly &&
-                              ContextCompat.checkSelfPermission(
-                                  MainActivity.this,
-                                  Manifest.permission.RECORD_AUDIO
-                              ) == PackageManager.PERMISSION_GRANTED) {
-                              request.grant(new String[]{
-                                  PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                              });
-                          } else {
-                              request.deny();
-                          }
-                      });
-                  }
+                  WebViewAssetLoader assetLoader =
+                      new WebViewAssetLoader.Builder()
+                          .addPathHandler(
+                              "/assets/",
+                              new WebViewAssetLoader.AssetsPathHandler(this)
+                          )
+                          .build();
 
-                  @Override
-                  public void onPermissionRequestCanceled(PermissionRequest request) {
-                      if (pendingRequest == request) {
-                          pendingRequest = null;
+                  webView.setWebViewClient(new WebViewClientCompat() {
+                      @Override
+                      public android.webkit.WebResourceResponse shouldInterceptRequest(
+                              WebView view,
+                              android.webkit.WebResourceRequest request) {
+                          return assetLoader.shouldInterceptRequest(request.getUrl());
                       }
+                  });
+
+                  webView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onPermissionRequest(PermissionRequest request) {
+                          runOnUiThread(() -> {
+                              boolean trusted =
+                                  "https".equals(request.getOrigin().getScheme()) &&
+                                  "appassets.androidplatform.net".equals(
+                                      request.getOrigin().getHost()
+                                  );
+
+                              boolean audioRequested = false;
+
+                              for (String resource : request.getResources()) {
+                                  if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                                      audioRequested = true;
+                                  }
+                              }
+
+                              boolean micGranted =
+                                  checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                                  == PackageManager.PERMISSION_GRANTED;
+
+                              if (trusted && audioRequested && micGranted) {
+                                  request.grant(new String[]{
+                                      PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                                  });
+                              } else {
+                                  request.deny();
+                              }
+                          });
+                      }
+                  });
+
+                  webView.loadUrl(
+                      "https://appassets.androidplatform.net/assets/index.html"
+                  );
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
                   }
-              });
-
-              setContentView(webView);
-              webView.loadUrl("https://appassets.androidplatform.net/assets/index.html");
-          }
-
-          @Override
-          public void onBackPressed() {
-              if (webView != null && webView.canGoBack()) {
-                  webView.goBack();
-              } else {
-                  super.onBackPressed();
               }
           }
+          EOF
 
-          @Override
-          protected void onDestroy() {
-              if (webView != null) {
-                  webView.destroy();
-                  webView = null;
-              }
-              super.onDestroy();
-          }
-      }
-      EOF
+      - name: Build APK
+        run: gradle assembleDebug
 
-  - name: Build APK
-    run: gradle assembleDebug
-
-  - name: Upload APK
-    uses: actions/upload-artifact@v4
-    with:
-      name: ShmarGar-APK
-      path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RQ-Counter-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
