@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 216" role="img" aria-label="RQ آرکیو">
+  <ellipse cx="220" cy="108" rx="204" ry="92" fill="#fff" stroke="none"/>
+  <text x="220" y="112" text-anchor="middle" dominant-baseline="middle"
+        font-family="Arial,sans-serif" font-size="102" font-weight="700" fill="#111">RQ</text>
+  <text x="220" y="174" text-anchor="middle"
+        font-family="Tahoma,Arial,sans-serif" font-size="35" font-weight="700" fill="#111">آرکیو</text>
+</svg>
