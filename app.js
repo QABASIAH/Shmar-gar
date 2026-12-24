@@ -1,73 +1,66 @@
 (() => {
   "use strict";
 
-  const countEl = document.getElementById("count");
-  const statusEl = document.getElementById("status");
-  const indicator = document.getElementById("mic-indicator");
-  const errorEl = document.getElementById("error");
-  const startBtn = document.getElementById("start");
-  const stopBtn = document.getElementById("stop");
-  const resetBtn = document.getElementById("reset");
-  const sensitivityEl = document.getElementById("sensitivity");
+  const $ = id => document.getElementById(id);
+
+  const countEl = $("count");
+  const statusEl = $("status");
+  const indicator = $("mic-indicator");
+  const errorEl = $("error");
+  const startBtn = $("start");
+  const stopBtn = $("stop");
+  const resetBtn = $("reset");
+  const sensitivityEl = $("sensitivity");
 
   let count = 0;
   let stream = null;
   let audioContext = null;
   let analyser = null;
-  let source = null;
-  let rafId = 0;
   let running = false;
+  let rafId = 0;
   let samples = null;
   let previousRms = 0;
   let noiseFloor = 0.006;
   let lastHitAt = 0;
-  let peakArmed = true;
-  let calibrationUntil = 0;
+  let armed = true;
 
-  const fa = n => String(n).replace(/\d/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+  const fa = n => String(n).replace(
+    /\d/g,
+    d => "۰۱۲۳۴۵۶۷۸۹"[d]
+  );
 
-  const showCount = () => {
+  function showCount() {
     countEl.textContent = fa(count);
-  };
+  }
 
-  function setStatus(message, active = false) {
+  function setStatus(message, active) {
     statusEl.textContent = message;
-    indicator.classList.toggle("active", active);
+    indicator.classList.toggle("active", !!active);
   }
 
   function sensitivityFactor() {
     return 5.2 - (Number(sensitivityEl.value) - 1) * 0.42;
   }
 
-  function stopTracks() {
-    if (stream) {
-      stream.getTracks().forEach(track => track.stop());
-    }
-    stream = null;
-  }
-
   async function start() {
     errorEl.textContent = "";
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      errorEl.textContent = "دسترسی میکروفون در این محیط پشتیبانی نمی‌شود.";
-      return;
-    }
 
     if (running) return;
 
     try {
-      // درخواست ساده میکروفون برای سازگاری بیشتر با Android WebView
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("getUserMedia unavailable");
+      }
+
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: false
+        audio: true
       });
 
       const AudioContextClass =
         window.AudioContext || window.webkitAudioContext;
 
       if (!AudioContextClass) {
-        throw new Error("AudioContext پشتیبانی نمی‌شود");
+        throw new Error("AudioContext unavailable");
       }
 
       audioContext = new AudioContextClass();
@@ -82,51 +75,41 @@
 
       samples = new Float32Array(analyser.fftSize);
 
-      source = audioContext.createMediaStreamSource(stream);
+      const source =
+        audioContext.createMediaStreamSource(stream);
+
       source.connect(analyser);
 
       running = true;
       previousRms = 0;
       noiseFloor = 0.006;
       lastHitAt = 0;
-      peakArmed = true;
-      calibrationUntil = performance.now() + 900;
+      armed = true;
 
       startBtn.disabled = true;
       stopBtn.disabled = false;
 
-      setStatus("میکروفون فعال است؛ در حال تنظیم صدای محیط…", true);
+      setStatus("میکروفون فعال است", true);
 
-      detectLoop();
+      detect();
 
     } catch (err) {
-      stopTracks();
+      stopMicrophone();
 
-      if (audioContext) {
-        try {
-          await audioContext.close();
-        } catch (_) {}
-      }
+      const name = err?.name || "UnknownError";
+      const message = err?.message || "Unknown error";
 
-      audioContext = null;
-      analyser = null;
-      source = null;
-      samples = null;
-      running = false;
-
-      const name = err && err.name ? err.name : "UnknownError";
-      const message = err && err.message ? err.message : "خطای نامشخص";
-
-      errorEl.textContent = "خطای میکروفون: " + name + " - " + message;
+      errorEl.textContent =
+        "خطای میکروفون: " + name + " - " + message;
 
       startBtn.disabled = false;
       stopBtn.disabled = true;
 
-      setStatus("میکروفون غیرفعال است", false);
+      setStatus("میکروفون فعال نشد", false);
     }
   }
 
-  function detectLoop() {
+  function detect() {
     if (!running || !analyser) return;
 
     analyser.getFloatTimeDomainData(samples);
@@ -135,23 +118,17 @@
     let peak = 0;
 
     for (let i = 0; i < samples.length; i++) {
-      const v = samples[i];
-      const a = Math.abs(v);
+      const value = samples[i];
+      const absolute = Math.abs(value);
 
-      sum += v * v;
-
-      if (a > peak) {
-        peak = a;
-      }
+      sum += value * value;
+      if (absolute > peak) peak = absolute;
     }
 
     const rms = Math.sqrt(sum / samples.length);
     const now = performance.now();
 
-    if (
-      now > calibrationUntil &&
-      rms < Math.max(noiseFloor * 2.2, 0.035)
-    ) {
+    if (rms < Math.max(noiseFloor * 2, 0.035)) {
       noiseFloor = noiseFloor * 0.985 + rms * 0.015;
       noiseFloor = Math.max(0.0015, Math.min(noiseFloor, 0.06));
     }
@@ -163,58 +140,53 @@
 
     const rise = rms - previousRms;
 
-    const hit =
-      now > calibrationUntil &&
+    if (
       rms > threshold &&
       rise > Math.max(0.006, threshold * 0.22) &&
       peak > threshold * 1.45 &&
-      peakArmed &&
-      (now - lastHitAt) > 190;
-
-    if (hit) {
+      armed &&
+      now - lastHitAt > 190
+    ) {
       count++;
       showCount();
 
       lastHitAt = now;
-      peakArmed = false;
+      armed = false;
 
       setStatus("ضربه تشخیص داده شد", true);
     }
 
-    if (
-      !peakArmed &&
-      rms < Math.max(noiseFloor * 1.55, 0.009)
-    ) {
-      peakArmed = true;
+    if (!armed && rms < Math.max(noiseFloor * 1.55, 0.009)) {
+      armed = true;
       setStatus("آماده تشخیص ضربه", true);
     }
 
     previousRms = rms;
-
-    rafId = requestAnimationFrame(detectLoop);
+    rafId = requestAnimationFrame(detect);
   }
 
-  async function stop() {
+  function stopMicrophone() {
     running = false;
 
-    if (rafId) {
-      cancelAnimationFrame(rafId);
-    }
-
+    if (rafId) cancelAnimationFrame(rafId);
     rafId = 0;
 
-    stopTracks();
-
-    if (audioContext) {
-      try {
-        await audioContext.close();
-      } catch (_) {}
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
+      stream = null;
     }
 
-    audioContext = null;
+    if (audioContext) {
+      audioContext.close().catch(() => {});
+      audioContext = null;
+    }
+
     analyser = null;
-    source = null;
     samples = null;
+  }
+
+  function stop() {
+    stopMicrophone();
 
     startBtn.disabled = false;
     stopBtn.disabled = true;
@@ -228,36 +200,9 @@
   resetBtn.addEventListener("click", () => {
     count = 0;
     showCount();
-
-    if (running) {
-      setStatus("شمارش صفر شد؛ آماده تشخیص ضربه", true);
-    } else {
-      setStatus("آماده شمارش", false);
-    }
   });
 
-  window.addEventListener("pagehide", () => {
-    running = false;
-
-    if (rafId) {
-      cancelAnimationFrame(rafId);
-    }
-
-    stopTracks();
-
-    if (audioContext) {
-      audioContext.close().catch(() => {});
-    }
-  });
-
-  if (
-    "serviceWorker" in navigator &&
-    (location.protocol === "https:" || location.hostname === "localhost")
-  ) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
-    });
-  }
+  window.addEventListener("pagehide", stopMicrophone);
 
   showCount();
 })();
