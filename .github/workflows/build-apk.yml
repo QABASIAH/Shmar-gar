@@ -54,7 +54,6 @@ jobs:
 
           cat > make_icon.py <<'PY'
           from PIL import Image, ImageDraw, ImageFont
-          import os
 
           sizes = {
               "mipmap-mdpi": 48,
@@ -125,8 +124,8 @@ jobs:
                   applicationId 'com.rq.shmargar'
                   minSdk 23
                   targetSdk 28
-                  versionCode 3
-                  versionName '1.2'
+                  versionCode 4
+                  versionName '1.3'
               }
           }
 
@@ -140,6 +139,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
               <uses-permission android:name="android.permission.INTERNET" />
 
               <application
@@ -170,12 +170,13 @@ jobs:
           import android.Manifest;
           import android.app.Activity;
           import android.content.pm.PackageManager;
-          import android.net.Uri;
           import android.os.Bundle;
           import android.webkit.PermissionRequest;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
 
           import androidx.webkit.WebViewAssetLoader;
           import androidx.webkit.WebViewClientCompat;
@@ -220,80 +221,4 @@ jobs:
 
                   WebSettings settings = webView.getSettings();
                   settings.setJavaScriptEnabled(true);
-                  settings.setDomStorageEnabled(true);
-                  settings.setMediaPlaybackRequiresUserGesture(false);
-
-                  WebViewAssetLoader assetLoader =
-                      new WebViewAssetLoader.Builder()
-                          .addPathHandler(
-                              "/assets/",
-                              new WebViewAssetLoader.AssetsPathHandler(this)
-                          )
-                          .build();
-
-                  webView.setWebViewClient(new WebViewClientCompat() {
-                      @Override
-                      public android.webkit.WebResourceResponse shouldInterceptRequest(
-                              WebView view,
-                              android.webkit.WebResourceRequest request) {
-                          return assetLoader.shouldInterceptRequest(request.getUrl());
-                      }
-                  });
-
-                  webView.setWebChromeClient(new WebChromeClient() {
-                      @Override
-                      public void onPermissionRequest(PermissionRequest request) {
-                          runOnUiThread(() -> {
-                              boolean trusted =
-                                  "https".equals(request.getOrigin().getScheme()) &&
-                                  "appassets.androidplatform.net".equals(
-                                      request.getOrigin().getHost()
-                                  );
-
-                              boolean audioRequested = false;
-
-                              for (String resource : request.getResources()) {
-                                  if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
-                                      audioRequested = true;
-                                  }
-                              }
-
-                              boolean micGranted =
-                                  checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                                  == PackageManager.PERMISSION_GRANTED;
-
-                              if (trusted && audioRequested && micGranted) {
-                                  request.grant(new String[]{
-                                      PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                                  });
-                              } else {
-                                  request.deny();
-                              }
-                          });
-                      }
-                  });
-
-                  webView.loadUrl(
-                      "https://appassets.androidplatform.net/assets/index.html"
-                  );
-              }
-
-              @Override
-              public void onBackPressed() {
-                  if (webView != null && webView.canGoBack()) {
-                      webView.goBack();
-                  } else {
-                      super.onBackPressed();
-                  }
-              }
-          }
-          EOF
-
-      - name: Build APK
-        run: gradle assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: RQ-Counter-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+                  settings.setDom
