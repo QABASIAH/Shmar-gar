@@ -1,175 +1,186 @@
 (() => {
   "use strict";
 
-  const $ = id => document.getElementById(id);
-
-  const countEl = $("count");
-  const statusEl = $("status");
-  const indicator = $("mic-indicator");
-  const errorEl = $("error");
-  const startBtn = $("start");
-  const stopBtn = $("stop");
-  const resetBtn = $("reset");
-  const sensitivityEl = $("sensitivity");
+  const countEl = document.getElementById("count");
+  const statusEl = document.getElementById("status");
+  const indicator = document.getElementById("mic-indicator");
+  const errorEl = document.getElementById("error");
+  const startBtn = document.getElementById("start");
+  const stopBtn = document.getElementById("stop");
+  const resetBtn = document.getElementById("reset");
+  const sensitivityEl = document.getElementById("sensitivity");
 
   let count = 0;
   let stream = null;
   let audioContext = null;
-  let analyser = null;
+  let source = null;
+  let processor = null;
   let running = false;
-  let rafId = 0;
-  let samples = null;
-  let previousRms = 0;
-  let noiseFloor = 0.006;
-  let lastHitAt = 0;
-  let armed = true;
 
-  const fa = n => String(n).replace(
-    /\d/g,
-    d => "۰۱۲۳۴۵۶۷۸۹"[d]
-  );
+  let noiseFloor = 0.003;
+  let armed = true;
+  let lastHitAt = 0;
+
+  const MIN_GAP = 30;
+
+  const fa = n =>
+    String(n).replace(/\d/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
 
   function showCount() {
     countEl.textContent = fa(count);
   }
 
-  function setStatus(message, active) {
+  function setStatus(message, active = false) {
     statusEl.textContent = message;
-    indicator.classList.toggle("active", !!active);
+    indicator.classList.toggle("active", active);
   }
 
-  function sensitivityFactor() {
-    return 5.2 - (Number(sensitivityEl.value) - 1) * 0.42;
+  function getThreshold() {
+    const value = Number(sensitivityEl.value);
+
+    const factor = 7 - (value - 1) * 0.61;
+
+    return Math.max(0.009, noiseFloor * factor);
   }
 
   async function start() {
-    errorEl.textContent = "";
-
     if (running) return;
 
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error("getUserMedia unavailable");
-      }
+    errorEl.textContent = "";
 
+    try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: true
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: 1
+        }
       });
 
       const AudioContextClass =
         window.AudioContext || window.webkitAudioContext;
 
-      if (!AudioContextClass) {
-        throw new Error("AudioContext unavailable");
-      }
-
-      audioContext = new AudioContextClass();
+      audioContext = new AudioContextClass({
+        latencyHint: "interactive"
+      });
 
       if (audioContext.state === "suspended") {
         await audioContext.resume();
       }
 
-      analyser = audioContext.createAnalyser();
-      analyser.fftSize = 2048;
-      analyser.smoothingTimeConstant = 0;
+      source = audioContext.createMediaStreamSource(stream);
 
-      samples = new Float32Array(analyser.fftSize);
+      processor = audioContext.createScriptProcessor(
+        512,
+        1,
+        1
+      );
 
-      const source =
-        audioContext.createMediaStreamSource(stream);
+      noiseFloor = 0.003;
+      armed = true;
+      lastHitAt = 0;
 
-      source.connect(analyser);
+      processor.onaudioprocess = function(event) {
+        if (!running) return;
+
+        const input = event.inputBuffer.getChannelData(0);
+
+        let peak = 0;
+        let sum = 0;
+
+        for (let i = 0; i < input.length; i++) {
+          const value = Math.abs(input[i]);
+
+          if (value > peak) peak = value;
+
+          sum += input[i] * input[i];
+        }
+
+        const rms = Math.sqrt(sum / input.length);
+        const now = performance.now();
+
+        const threshold = getThreshold();
+        const releaseLevel = threshold * 0.55;
+
+        // تنظیم خودکار صدای محیط
+        if (peak < threshold * 0.8) {
+          noiseFloor =
+            noiseFloor * 0.97 + rms * 0.03;
+
+          noiseFloor = Math.max(
+            0.0008,
+            Math.min(noiseFloor, 0.08)
+          );
+        }
+
+        // آماده شدن برای ضربه بعدی
+        if (peak < releaseLevel) {
+          armed = true;
+        }
+
+        // تشخیص ضربه
+        if (
+          armed &&
+          peak > threshold &&
+          rms > Math.max(0.0015, noiseFloor * 0.8) &&
+          now - lastHitAt >= MIN_GAP
+        ) {
+          count++;
+          showCount();
+
+          lastHitAt = now;
+          armed = false;
+
+          setStatus("ضربه تشخیص داده شد", true);
+        }
+
+        // خروجی بی‌صدا برای حفظ پردازش صوت
+        const output = event.outputBuffer.getChannelData(0);
+        output.fill(0);
+      };
+
+      source.connect(processor);
+      processor.connect(audioContext.destination);
 
       running = true;
-      previousRms = 0;
-      noiseFloor = 0.006;
-      lastHitAt = 0;
-      armed = true;
 
       startBtn.disabled = true;
       stopBtn.disabled = false;
 
-      setStatus("میکروفون فعال است", true);
-
-      detect();
+      setStatus("میکروفون فعال است؛ آماده شمارش", true);
 
     } catch (err) {
-      stopMicrophone();
-
-      const name = err?.name || "UnknownError";
-      const message = err?.message || "Unknown error";
+      await stop();
 
       errorEl.textContent =
-        "خطای میکروفون: " + name + " - " + message;
+        "خطای میکروفون: " +
+        (err.message || err.name || "خطای نامشخص");
 
-      startBtn.disabled = false;
-      stopBtn.disabled = true;
-
-      setStatus("میکروفون فعال نشد", false);
+      setStatus("میکروفون غیرفعال است", false);
     }
   }
 
-  function detect() {
-    if (!running || !analyser) return;
-
-    analyser.getFloatTimeDomainData(samples);
-
-    let sum = 0;
-    let peak = 0;
-
-    for (let i = 0; i < samples.length; i++) {
-      const value = samples[i];
-      const absolute = Math.abs(value);
-
-      sum += value * value;
-      if (absolute > peak) peak = absolute;
-    }
-
-    const rms = Math.sqrt(sum / samples.length);
-    const now = performance.now();
-
-    if (rms < Math.max(noiseFloor * 2, 0.035)) {
-      noiseFloor = noiseFloor * 0.985 + rms * 0.015;
-      noiseFloor = Math.max(0.0015, Math.min(noiseFloor, 0.06));
-    }
-
-    const threshold = Math.max(
-      0.012,
-      noiseFloor * sensitivityFactor()
-    );
-
-    const rise = rms - previousRms;
-
-    if (
-      rms > threshold &&
-      rise > Math.max(0.006, threshold * 0.22) &&
-      peak > threshold * 1.45 &&
-      armed &&
-      now - lastHitAt > 190
-    ) {
-      count++;
-      showCount();
-
-      lastHitAt = now;
-      armed = false;
-
-      setStatus("ضربه تشخیص داده شد", true);
-    }
-
-    if (!armed && rms < Math.max(noiseFloor * 1.55, 0.009)) {
-      armed = true;
-      setStatus("آماده تشخیص ضربه", true);
-    }
-
-    previousRms = rms;
-    rafId = requestAnimationFrame(detect);
-  }
-
-  function stopMicrophone() {
+  async function stop() {
     running = false;
 
-    if (rafId) cancelAnimationFrame(rafId);
-    rafId = 0;
+    if (processor) {
+      processor.onaudioprocess = null;
+
+      try {
+        processor.disconnect();
+      } catch (_) {}
+
+      processor = null;
+    }
+
+    if (source) {
+      try {
+        source.disconnect();
+      } catch (_) {}
+
+      source = null;
+    }
 
     if (stream) {
       stream.getTracks().forEach(track => track.stop());
@@ -177,16 +188,12 @@
     }
 
     if (audioContext) {
-      audioContext.close().catch(() => {});
+      try {
+        await audioContext.close();
+      } catch (_) {}
+
       audioContext = null;
     }
-
-    analyser = null;
-    samples = null;
-  }
-
-  function stop() {
-    stopMicrophone();
 
     startBtn.disabled = false;
     stopBtn.disabled = true;
@@ -195,14 +202,30 @@
   }
 
   startBtn.addEventListener("click", start);
+
   stopBtn.addEventListener("click", stop);
 
   resetBtn.addEventListener("click", () => {
     count = 0;
     showCount();
+
+    setStatus(
+      running ? "شمارش صفر شد؛ آماده تشخیص ضربه" : "آماده شمارش",
+      running
+    );
   });
 
-  window.addEventListener("pagehide", stopMicrophone);
+  window.addEventListener("pagehide", () => {
+    running = false;
+
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
+    }
+
+    if (audioContext) {
+      audioContext.close().catch(() => {});
+    }
+  });
 
   showCount();
 })();
